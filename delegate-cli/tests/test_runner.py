@@ -11,17 +11,18 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests' / 'fixtures'
 RUNS = ROOT / 'runs'
 sys.path.insert(0, str(ROOT / 'scripts'))
 from progress import Progress
-from run_cli import task_identity, parse_cursor
+from run_cli import task_identity, parse_cursor, resolve_model, load_models_config
 
 HELP = ('--json --sandbox --output-last-message --config --model --print --session-dir '
         '--session --tools --no-mcp --thinking --approve --no-approve --output-format '
-        '--mode --force --resume --trust --stream-partial-output --input-format --settings --conversation --effort')
+        '--mode --force --resume --trust --stream-partial-output --input-format --settings --conversation')
 
 # Only the unavailable external CLI discovery/catalog and home directory are substituted.
 # Parsing, argv construction, process management, polling and persistence run unchanged.
@@ -150,12 +151,42 @@ class RunnerTests(unittest.TestCase):
 
     def test_agy_only_dispatches_gemini(self):
         _, meta = self.run_offline('agy', ['--dry-run'])
-        self.assertEqual(meta['argv'][meta['argv'].index('--model') + 1], 'gemini-3.8-flash-medium')
+        self.assertEqual(meta['argv'][meta['argv'].index('--model') + 1], 'gemini-4-hydrogen-medium')
         for model in ('claude-sonnet-4-6', 'gpt-oss-120b-medium'):
             run = subprocess.run(self.command('agy', ['--model', model]), env=self.env,
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, 2)
             self.assertIn('only allows Gemini', json.loads(run.stdout)['error'])
+
+    def test_agy_thinking_goes_into_the_model_id(self):
+        # agy rejects --effort next to an ID that already carries a level, so the tier is part of --model.
+        _, meta = self.run_offline('agy', ['--dry-run', '--model', 'Gemini4Hydrogen', '--thinking', '极高'])
+        self.assertEqual(meta['argv'][meta['argv'].index('--model') + 1], 'gemini-4-hydrogen-xhigh')
+        self.assertNotIn('--effort', meta['argv'])
+        self.assertIsNone(meta['thinking'])
+
+    def test_agy_tier_names_resolve_against_the_catalog(self):
+        # IDs as `agy models` lists them (1.5.16): Hydrogen has no max tier, 3.8 Flash has no xhigh.
+        tiers = {'4-hydrogen': ('low', 'medium', 'high', 'xhigh'), '3.8-flash': ('low', 'medium', 'high')}
+        catalog = {'gemini-%s-%s' % (family, tier): None for family, levels in tiers.items() for tier in levels}
+        config = load_models_config()
+
+        def resolve(model, thinking):
+            args = SimpleNamespace(agent='agy', model=model, thinking=thinking)
+            with mock.patch('run_cli.list_models', return_value=(catalog, '')):
+                return resolve_model(args, {'executable': 'agy'}, str(ROOT), config)
+
+        self.assertEqual(resolve(None, None)['model'], 'gemini-4-hydrogen-medium')
+        for thinking, tier in (('低', 'low'), ('中', 'medium'), ('高', 'high'), ('极高', 'xhigh'),
+                               ('Extra High', 'xhigh'), ('超高', 'xhigh')):
+            with self.subTest(thinking=thinking):
+                plan = resolve('Gemini4Hydrogen', thinking)
+                self.assertEqual(plan['model'], 'gemini-4-hydrogen-' + tier)
+                self.assertIsNone(plan['thinking'])
+        with self.assertRaisesRegex(ValueError, 'no max variant; available: low, medium, high, xhigh'):
+            resolve('Gemini4Hydrogen', '最高')
+        with self.assertRaisesRegex(ValueError, 'no xhigh variant; available: low, medium, high$'):
+            resolve('gemini-3.8-flash-high', '极高')
 
     def test_agy_partial_response_with_terminal_error(self):
         events = self.root / 'events.jsonl'

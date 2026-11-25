@@ -173,8 +173,12 @@ def effort_parts(model_id):
     return '-'.join(tokens + ['*']), None, fast
 
 
-def cursor_effort(model, thinking, catalog):
-    """Cursor encodes effort in the ID: pick the same family and speed at the asked effort."""
+def effort_variant(agent, model, thinking, catalog):
+    """Cursor and agy encode effort in the ID: pick the same family and speed at the asked effort.
+
+    agy refuses --effort next to an ID that already carries a level (--model gemini-3.8-flash-medium
+    conflicts with --effort=high), so for agy the level has to be part of --model.
+    """
     family, _, fast = effort_parts(model)
     effort = 'xhigh' if thinking == 'extra-high' else thinking
     if catalog is None:
@@ -187,7 +191,7 @@ def cursor_effort(model, thinking, catalog):
     if (effort, fast) in members:
         return members[(effort, fast)]
     levels = sorted({e for e, f in members if f == fast and e}, key=EFFORTS.index)
-    raise ValueError("Cursor model family '" + family.replace('-*', '') + "' has no " + effort +
+    raise ValueError(agent + " model family '" + family.replace('-*', '') + "' has no " + effort +
                      (' fast' if fast else '') + ' variant' +
                      ('; available: ' + ', '.join(levels) if levels else '; list IDs with doctor --models'))
 
@@ -224,8 +228,8 @@ def resolve_model(args, info, cwd, config):
     model = match_model(requested, catalog, aliases)
     if agent == 'agy' and not (model or requested).startswith('gemini-'):
         raise ValueError('agy only allows Gemini models. List IDs with: run_cli.py doctor --agent agy --models')
-    if agent == 'cursor' and thinking:
-        model = cursor_effort(model or requested, thinking, catalog)
+    if agent in ('cursor', 'agy') and thinking:
+        model = effort_variant(agent, model or requested, thinking, catalog)
         plan['thinking'] = None
     if not model or (catalog is not None and model not in catalog):
         raise unknown_model(agent, model or requested, catalog)
@@ -295,8 +299,7 @@ def build_command(args, info, run_dir, previous, plan):
             command += ['--settings', json.dumps({'permissions': {'deny': denied}})]
         if model:
             command += ['--model', model]
-        if thinking:
-            command += ['--effort', thinking]
+        # No --effort: the level is part of the model ID (see effort_variant) and agy rejects both together.
         if previous:
             command += ['--conversation', resume_session(previous)]
         require_flags(info['help'], [flag for flag in command[1:] if flag.startswith('--')])
@@ -714,7 +717,7 @@ def main():
     run.add_argument('--task', help='Blueprint task ID this run works on; a resumed run keeps the prior one')
     run.add_argument('--access', choices=['read', 'write'], default='read')
     run.add_argument('--model', help='Exact ID or an alias from models.json (astra, grok4.7, flash)')
-    run.add_argument('--thinking', help='low/medium/high/xhigh/max or 低/中/高/超高/最高')
+    run.add_argument('--thinking', help='low/medium/high/xhigh/max or 低/中/高/极高(超高)/最高')
     run.add_argument('--pi-trust', choices=['existing', 'skip', 'approved'], default='existing')
     run.add_argument('--cursor-trust', choices=['existing', 'approved'], default='existing',
                      help='approved passes Cursor --trust (Cursor then remembers the directory); '
