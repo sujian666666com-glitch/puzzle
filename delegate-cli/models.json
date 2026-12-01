@@ -16,6 +16,8 @@
       "deepseek": "deepseek/deepseek-flash"
     },
     "agy": {
+      "Gemini4Neon": "gemini-4-neon-medium",
+      "Gemini4Carbon": "gemini-4-carbon-medium",
       "Gemini4Hydrogen": "gemini-4-hydrogen-medium"
     },
     "cursor": {

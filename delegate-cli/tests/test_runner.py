@@ -164,10 +164,17 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(meta['argv'][meta['argv'].index('--model') + 1], 'gemini-4-hydrogen-xhigh')
         self.assertNotIn('--effort', meta['argv'])
         self.assertIsNone(meta['thinking'])
+        # The same holds for the other two models when the catalog can't be fetched (offline fixture).
+        for name, expected in (('Gemini4Neon', 'gemini-4-neon-high'), ('Gemini4Carbon', 'gemini-4-carbon-high')):
+            with self.subTest(name=name):
+                _, meta = self.run_offline('agy', ['--dry-run', '--model', name, '--thinking', '高'])
+                self.assertEqual(meta['argv'][meta['argv'].index('--model') + 1], expected)
+                self.assertNotIn('--effort', meta['argv'])
 
     def test_agy_tier_names_resolve_against_the_catalog(self):
-        # IDs as `agy models` lists them (1.5.16): Hydrogen has no max tier, 3.8 Flash has no xhigh.
-        tiers = {'4-hydrogen': ('low', 'medium', 'high', 'xhigh'), '3.8-flash': ('low', 'medium', 'high')}
+        # IDs as `agy models` lists them (1.5.20): none has a max tier, and Carbon has no xhigh.
+        tiers = {'4-neon': ('low', 'medium', 'high', 'xhigh'), '4-carbon': ('low', 'medium', 'high'),
+                 '4-hydrogen': ('low', 'medium', 'high', 'xhigh')}
         catalog = {'gemini-%s-%s' % (family, tier): None for family, levels in tiers.items() for tier in levels}
         config = load_models_config()
 
@@ -177,16 +184,25 @@ class RunnerTests(unittest.TestCase):
                 return resolve_model(args, {'executable': 'agy'}, str(ROOT), config)
 
         self.assertEqual(resolve(None, None)['model'], 'gemini-4-hydrogen-medium')
+        # Without a tier every short name lands on Medium; spaces, dashes and case in the name don't matter.
+        for name, family in (('Gemini4Neon', '4-neon'), ('Gemini 4 Carbon', '4-carbon'),
+                             ('gemini-4-hydrogen', '4-hydrogen')):
+            with self.subTest(name=name):
+                self.assertEqual(resolve(name, None)['model'], 'gemini-' + family + '-medium')
         for thinking, tier in (('低', 'low'), ('中', 'medium'), ('高', 'high'), ('极高', 'xhigh'),
                                ('Extra High', 'xhigh'), ('超高', 'xhigh')):
             with self.subTest(thinking=thinking):
                 plan = resolve('Gemini4Hydrogen', thinking)
                 self.assertEqual(plan['model'], 'gemini-4-hydrogen-' + tier)
                 self.assertIsNone(plan['thinking'])
+        self.assertEqual(resolve('Gemini4Neon', '极高')['model'], 'gemini-4-neon-xhigh')
+        self.assertEqual(resolve('Gemini4Carbon', '高')['model'], 'gemini-4-carbon-high')
         with self.assertRaisesRegex(ValueError, 'no max variant; available: low, medium, high, xhigh'):
             resolve('Gemini4Hydrogen', '最高')
         with self.assertRaisesRegex(ValueError, 'no xhigh variant; available: low, medium, high$'):
-            resolve('gemini-3.8-flash-high', '极高')
+            resolve('Gemini4Carbon', '极高')
+        with self.assertRaisesRegex(ValueError, 'no xhigh variant; available: low, medium, high$'):
+            resolve('gemini-4-carbon-high', '极高')
 
     def test_agy_partial_response_with_terminal_error(self):
         events = self.root / 'events.jsonl'
